@@ -46,6 +46,9 @@ module ConvertSdk
   # flush/fork/at_exit (Epic 4) wiring is lazy. Constructor injection throughout —
   # no globals.
   class Client
+    CONFIG_RETRY_DELAYS = [0.1, 0.3].freeze
+    private_constant :CONFIG_RETRY_DELAYS
+
     # @param config [Config] the validated configuration surface.
     # @param log_manager [LogManager] shared logging surface (secrets armed).
     # @param http_client [HttpClient] the single HTTP port (config fetch only here).
@@ -314,7 +317,8 @@ module ConvertSdk
     # (deep-freeze + atomic swap + cache write via DataManager) which fires
     # +config.updated+ (never +ready+ again — the 2.5 ready-once guard). A failed
     # refetch keeps the current snapshot, warns, and lets the timer retry on the
-    # next tick (no inline retry, no backoff — frozen decision).
+    # next tick. {#request_config} retries a transient failure, so that warn
+    # runs only after its last attempt.
     def refresh_config
       envelope = refetch_config
       if envelope.is_a?(Hash)
@@ -329,8 +333,30 @@ module ConvertSdk
     # refetch primitive — used by the timer tick and the timer-off synchronous
     # refresh; the I/O here never holds the config mutex.
     def refetch_config
-      response = @http_client.request(method: :get, url: config_url, headers: fetch_headers)
+      response = request_config
       response.success? && response.body.is_a?(Hash) ? response.body : nil
+    end
+
+    # Retries only a transport failure or a 5xx. The warn omits the URL so a
+    # +debug_token+ query param cannot leak. Returns the last Response.
+    def request_config
+      attempt = 0
+      loop do
+        response = @http_client.request(method: :get, url: config_url, headers: fetch_headers)
+        delay = CONFIG_RETRY_DELAYS[attempt]
+        return response if response.success? || delay.nil? || !retryable_config_status?(response.status)
+
+        attempt += 1
+        @log_manager.warn(
+          "Client#request_config: config fetch failed (status #{response.status}); " \
+          "retrying (attempt #{attempt + 1} of #{CONFIG_RETRY_DELAYS.size + 1})"
+        )
+        sleep(delay)
+      end
+    end
+
+    def retryable_config_status?(status)
+      status == HttpClient::FAILURE_STATUS || (500..599).cover?(status)
     end
 
     # Drive the config lifecycle at construction: direct-data install when a
@@ -352,7 +378,7 @@ module ConvertSdk
     # always-live: a stale copy is misleading during QA, so a failed live
     # fetch degrades straight to the no-config warn path).
     def fetch_and_install_config
-      response = @http_client.request(method: :get, url: config_url, headers: fetch_headers)
+      response = request_config
       if response.success? && response.body.is_a?(Hash)
         install(response.body, "Client#initialize: installed fetched config")
       elsif @config.debug_token.nil? && @data_manager.install_from_cache_if_fresh

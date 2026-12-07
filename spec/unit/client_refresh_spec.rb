@@ -277,10 +277,10 @@ RSpec.describe "ConvertSdk::Client config refresh (Story 2.7)" do
     it "retries on the next tick after a failed refresh (no backoff state)" do
       stub_request(:get, %r{/config/sdk-key-1})
         .to_return(status: 200, body: JSON.generate(vendored_config), headers: json_headers).then
-        .to_timeout.then
+        .to_timeout.times(3).then
         .to_return(status: 200, body: JSON.generate(updated_config), headers: json_headers)
       client = create(sdk_key: "sdk-key-1")
-      tick_refresh(client) # fails, keeps old
+      tick_refresh(client) # all 3 attempts fail, keeps old
       expect(client.data_manager.account_id).to eq("10022898")
       tick_refresh(client) # succeeds on the very next tick
       expect(client.data_manager.account_id).to eq("ACCT-2")
