@@ -317,9 +317,8 @@ module ConvertSdk
     # (deep-freeze + atomic swap + cache write via DataManager) which fires
     # +config.updated+ (never +ready+ again — the 2.5 ready-once guard). A failed
     # refetch keeps the current snapshot, warns, and lets the timer retry on the
-    # next tick; the fetch itself retries transient failures inside
-    # {#request_config} (3 attempts), so the keep-snapshot warn runs only
-    # after the last attempt.
+    # next tick. {#request_config} retries a transient failure, so that warn
+    # runs only after its last attempt.
     def refresh_config
       envelope = refetch_config
       if envelope.is_a?(Hash)
