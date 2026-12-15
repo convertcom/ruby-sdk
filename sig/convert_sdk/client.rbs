@@ -1,6 +1,8 @@
 module ConvertSdk
   # The SDK runtime handle returned by ConvertSdk.create.
   class Client
+    CONFIG_RETRY_DELAYS: Array[Float]
+
     @config: Config
     @log_manager: LogManager
     @http_client: HttpClient
@@ -60,6 +62,10 @@ module ConvertSdk
     def refresh_config: () -> void
 
     def refetch_config: () -> Hash[String, untyped]?
+
+    def request_config: () -> HttpClient::Response
+
+    def retryable_config_status?: (Integer status) -> bool
 
     def bootstrap_config: () -> void
 
